@@ -8,6 +8,7 @@ pub enum CleanMode {
     Off,
     Dpdf,
     Inworld,
+    Clear,
 }
 
 impl CleanMode {
@@ -16,9 +17,9 @@ impl CleanMode {
             Self::Off => "—",
             Self::Dpdf => "DPDF",
             Self::Inworld => "Inworld",
+            Self::Clear => "Clear",
         }
     }
-
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

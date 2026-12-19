@@ -96,7 +96,7 @@ impl ConversionParams {
     }
 }
 
-/// Resolve ffmpeg binary: vendor/<os>/ffmpeg[.exe] under data dir, then PATH.
+/// Resolve ffmpeg binary: data dir, next to exe (flat or vendor/), cwd vendor/, then PATH.
 pub fn resolve_ffmpeg(data_dir: Option<&Path>) -> Result<PathBuf, FfmpegError> {
     if let Some(dir) = data_dir {
         let vendor = dir.join("ffmpeg").join(platform_vendor_dir()).join(ffmpeg_exe_name());
@@ -109,7 +109,24 @@ pub fn resolve_ffmpeg(data_dir: Option<&Path>) -> Result<PathBuf, FfmpegError> {
             return Ok(flat);
         }
     }
-    // Relative vendor next to executable / cwd
+    // À côté de l'exe (installeur / zip portable plat, ou build/vendor)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let flat = dir.join(ffmpeg_exe_name());
+            if flat.is_file() {
+                return Ok(flat);
+            }
+            let bundled = dir
+                .join("vendor")
+                .join("ffmpeg")
+                .join(platform_vendor_dir())
+                .join(ffmpeg_exe_name());
+            if bundled.is_file() {
+                return Ok(bundled);
+            }
+        }
+    }
+    // Relative vendor next to cwd (dev)
     for base in [PathBuf::from("vendor/ffmpeg"), PathBuf::from("../vendor/ffmpeg")] {
         let p = base.join(platform_vendor_dir()).join(ffmpeg_exe_name());
         if p.is_file() {
@@ -288,6 +305,8 @@ pub fn build_convert_command(
 ) -> Vec<String> {
     vec![
         ffmpeg.to_string_lossy().into(),
+        "-nostdin".into(),
+        "-hide_banner".into(),
         "-y".into(),
         "-i".into(),
         input.to_string_lossy().into(),
@@ -352,6 +371,29 @@ pub fn build_m4a_to_wav_command(ffmpeg: &Path, input: &Path, output_wav: &Path) 
     ]
 }
 
+/// Extract first audio stream without re-encoding (for player demux of video containers).
+pub fn build_audio_demux_copy_command(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+) -> Vec<String> {
+    vec![
+        ffmpeg.to_string_lossy().into(),
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+        "-i".into(),
+        input.to_string_lossy().into(),
+        "-map".into(),
+        "0:a:0".into(),
+        "-vn".into(),
+        "-c:a".into(),
+        "copy".into(),
+        output.to_string_lossy().into(),
+    ]
+}
+
 pub fn build_mono_wav_command(
     ffmpeg: &Path,
     input: &Path,
@@ -409,7 +451,8 @@ pub fn parse_progress_from_output(text: &str, duration_sec: f64) -> Option<u8> {
     }
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"time=(\d+):(\d+):(\d+\.?\d*)").unwrap());
-    let caps = re.captures(text)?;
+    // FFmpeg réécrit la même ligne avec \r : prendre le *dernier* time=.
+    let caps = re.captures_iter(text).last()?;
     let hours: f64 = caps[1].parse().ok()?;
     let minutes: f64 = caps[2].parse().ok()?;
     let seconds: f64 = caps[3].parse().ok()?;
@@ -466,7 +509,9 @@ pub fn run_command(args: &[String]) -> Result<(), FfmpegError> {
     }
     let mut cmd = Command::new(&args[0]);
     cmd.args(&args[1..]);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     configure_no_window(&mut cmd);
     let output = cmd.output()?;
     if !output.status.success() {
@@ -476,7 +521,7 @@ pub fn run_command(args: &[String]) -> Result<(), FfmpegError> {
     Ok(())
 }
 
-/// Run with progress callback on stderr lines.
+/// Run with progress callback. FFmpeg status uses `\r` (pas `\n`) — on découpe sur les deux.
 pub fn run_command_with_progress<F>(
     args: &[String],
     duration_sec: f64,
@@ -485,22 +530,43 @@ pub fn run_command_with_progress<F>(
 where
     F: FnMut(u8),
 {
-    use std::io::{BufRead, BufReader};
+    use std::io::Read;
     if args.is_empty() {
         return Err(FfmpegError::NotFound);
     }
     let mut cmd = Command::new(&args[0]);
     cmd.args(&args[1..])
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     configure_no_window(&mut cmd);
     let mut child = cmd.spawn()?;
-    if let Some(stderr) = child.stderr.take() {
-        let reader = BufReader::new(stderr);
-        for line in reader.lines().flatten() {
-            if let Some(p) = parse_progress_from_output(&line, duration_sec) {
-                on_progress(p);
+    if let Some(mut stderr) = child.stderr.take() {
+        let mut buf = [0u8; 4096];
+        let mut acc = String::new();
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    acc.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    // Consommer tous les segments terminés par \r ou \n
+                    while let Some(pos) = acc.find(['\r', '\n']) {
+                        let chunk = acc[..pos].to_string();
+                        acc = acc[pos + 1..].to_string();
+                        if let Some(p) = parse_progress_from_output(&chunk, duration_sec) {
+                            on_progress(p);
+                        }
+                    }
+                    // Aussi parser le buffer courant (ligne \r partielle encore ouverte)
+                    if let Some(p) = parse_progress_from_output(&acc, duration_sec) {
+                        on_progress(p);
+                    }
+                }
+                Err(_) => break,
             }
+        }
+        if let Some(p) = parse_progress_from_output(&acc, duration_sec) {
+            on_progress(p);
         }
     }
     let status = child.wait()?;

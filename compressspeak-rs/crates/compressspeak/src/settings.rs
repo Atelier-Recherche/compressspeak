@@ -1,3 +1,6 @@
+use cs_clear::{
+    model_ready as clear_model_ready, models_dir as clear_models_dir, ClearVariant,
+};
 use cs_core::{data_dir, tr, AppConfig};
 use cs_dpdf::{model_labels_for_sr, SAMPLE_RATES};
 use cs_ffmpeg::{ffmpeg_available, ConversionParams};
@@ -7,9 +10,15 @@ use cs_uvr5::{
     AVAILABLE_STEMS,
 };
 use cs_warmth::WarmthParams;
+use cs_cohere::{
+    detection_status as cohere_detection_status, model_is_ready as cohere_model_ready,
+    model_local_dir as cohere_model_dir, runtime_ready as cohere_runtime_ready, CohereModelKind,
+    TranscriptMode as CohereTranscriptMode,
+};
 use cs_whisper::{
     detection_status, is_available as whisper_available, list_discovered_models,
-    openwhispr_install_dir, openwhispr_models_dir, vibe_install_dir, TranscriptFormat, MODEL_NAMES,
+    openwhispr_install_dir, openwhispr_models_dir, vibe_install_dir, SttEngine, TranscriptFormat,
+    MODEL_NAMES,
 };
 use crossbeam_channel::{unbounded, Receiver};
 use egui::{Color32, Context, Id, RichText};
@@ -20,8 +29,11 @@ enum DepsJob {
     Ffmpeg,
     WhisperCli,
     WhisperModel(String),
+    CohereRuntime,
+    CohereModel(CohereModelKind),
     DpdfModel(String),
     InworldModel,
+    ClearModel(ClearVariant),
     Uvr5Model(String),
 }
 
@@ -34,6 +46,7 @@ pub struct SettingsUi {
     pub show_warmth: bool,
     pub show_dpdf: bool,
     pub show_inworld: bool,
+    pub show_clear: bool,
     pub show_whisper: bool,
     pub show_uvr5: bool,
     pub show_deps: bool,
@@ -49,6 +62,7 @@ impl Default for SettingsUi {
             show_warmth: false,
             show_dpdf: false,
             show_inworld: false,
+            show_clear: false,
             show_whisper: false,
             show_uvr5: false,
             show_deps: false,
@@ -64,6 +78,7 @@ impl SettingsUi {
         self.poll_deps(ctx);
         self.conversion(ctx, config);
         self.warmth(ctx, config);
+        self.clear(ctx, config);
         self.dpdf(ctx, config);
         self.inworld(ctx, config);
         self.whisper(ctx, config);
@@ -103,8 +118,15 @@ impl SettingsUi {
             DepsJob::Ffmpeg => tr("deps.installing_ffmpeg").to_string(),
             DepsJob::WhisperCli => tr("deps.installing_whisper_cli").to_string(),
             DepsJob::WhisperModel(m) => format!("{} ({m})…", tr("deps.installing_model")),
+            DepsJob::CohereRuntime => tr("deps.installing_cohere_runtime").to_string(),
+            DepsJob::CohereModel(m) => {
+                format!("{} ({})…", tr("deps.installing_cohere_model"), m.as_str())
+            }
             DepsJob::DpdfModel(m) => format!("{} ({m})…", tr("deps.installing_dpdf")),
             DepsJob::InworldModel => tr("deps.installing_inworld").to_string(),
+            DepsJob::ClearModel(v) => {
+                format!("{} ({})…", tr("deps.installing_clear"), v.label())
+            }
             DepsJob::Uvr5Model(m) => format!("{} ({m})…", tr("deps.installing_uvr5")),
         };
         let (tx, rx) = unbounded();
@@ -120,11 +142,20 @@ impl SettingsUi {
                 DepsJob::WhisperModel(m) => cs_whisper::ensure_model(&m)
                     .map(|p| format!("modèle → {}", p.display()))
                     .map_err(|e| e.to_string()),
+                DepsJob::CohereRuntime => cs_cohere::install_runtime()
+                    .map(|p| format!("Cohere runtime → {}", p.display()))
+                    .map_err(|e| e.to_string()),
+                DepsJob::CohereModel(m) => cs_cohere::ensure_model(m)
+                    .map(|p| format!("Cohere → {}", p.display()))
+                    .map_err(|e| e.to_string()),
                 DepsJob::DpdfModel(m) => cs_dpdf::ensure_model(&m)
                     .map(|p| format!("DPDF → {}", p.display()))
                     .map_err(|e| e.to_string()),
                 DepsJob::InworldModel => cs_inworld::ensure_model()
                     .map(|p| format!("Inworld → {}", p.display()))
+                    .map_err(|e| e.to_string()),
+                DepsJob::ClearModel(v) => cs_clear::ensure_model(v)
+                    .map(|p| format!("Clear → {}", p.display()))
                     .map_err(|e| e.to_string()),
                 DepsJob::Uvr5Model(m) => cs_uvr5::ensure_model(&m)
                     .map(|p| format!("UVR MDX → {}", p.display()))
@@ -191,6 +222,19 @@ impl SettingsUi {
                         .display()
                 )
             });
+        let clear_variant = config.clear.variant;
+        let clear_ok = clear_model_ready(clear_variant);
+        let clear_detail = if clear_ok {
+            clear_models_dir()
+                .join(clear_variant.onnx_file())
+                .display()
+                .to_string()
+        } else {
+            format!(
+                "absent (~25 Mo) — {}",
+                clear_models_dir().join(clear_variant.onnx_file()).display()
+            )
+        };
         let inworld_ok = inworld_model_ready();
         let inworld_detail = if inworld_ok {
             inworld_models_dir()
@@ -206,12 +250,31 @@ impl SettingsUi {
         let busy = self.deps_busy;
         let status = self.deps_status.clone();
         let whisper_model = config.whisper.model.clone();
+        let cohere_kind = config.whisper.cohere_kind();
+        let cohere_rt_ok = cohere_runtime_ready();
+        let cohere_model_ok = cohere_model_ready(cohere_kind);
+        let cohere_rt_detail = if cohere_rt_ok {
+            cs_cohere::venv_dir().display().to_string()
+        } else {
+            "Python 3.11+ · torch · transformers (git)".into()
+        };
+        let cohere_model_detail = if cohere_model_ok {
+            cohere_model_dir(cohere_kind).display().to_string()
+        } else {
+            format!(
+                "absent (~Go) — {}",
+                cohere_model_dir(cohere_kind).display()
+            )
+        };
 
         let mut do_ffmpeg = false;
         let mut do_whisper_cli = false;
         let mut do_whisper_model = false;
+        let mut do_cohere_runtime = false;
+        let mut do_cohere_model = false;
         let mut do_dpdf = false;
         let mut do_inworld = false;
+        let mut do_clear = false;
         let mut do_uvr5 = false;
         let mut open_vibe = false;
         let mut open_ow = false;
@@ -334,6 +397,35 @@ impl SettingsUi {
                     do_whisper_model = true;
                 }
 
+                let cohere_rt_title = tr("deps.cohere_runtime");
+                if row(
+                    ui,
+                    &cohere_rt_title,
+                    cohere_rt_ok,
+                    &cohere_rt_detail,
+                    if cohere_rt_ok {
+                        tr("deps.reinstall")
+                    } else {
+                        tr("deps.install")
+                    },
+                    true,
+                ) {
+                    do_cohere_runtime = true;
+                }
+
+                let cohere_model_title =
+                    format!("{} ({})", tr("deps.cohere_model"), cohere_kind.as_str());
+                if row(
+                    ui,
+                    &cohere_model_title,
+                    cohere_model_ok,
+                    &cohere_model_detail,
+                    tr("deps.download"),
+                    true,
+                ) {
+                    do_cohere_model = true;
+                }
+
                 let dpdf_title = format!("DPDF ({dpdf_model})");
                 if row(
                     ui,
@@ -355,6 +447,18 @@ impl SettingsUi {
                     true,
                 ) {
                     do_inworld = true;
+                }
+
+                let clear_title = format!("Clear ({})", clear_variant.label());
+                if row(
+                    ui,
+                    &clear_title,
+                    clear_ok,
+                    &clear_detail,
+                    tr("deps.download"),
+                    true,
+                ) {
+                    do_clear = true;
                 }
 
                 let uvr_title = format!("UVR MDX ({uvr_model})");
@@ -434,11 +538,21 @@ impl SettingsUi {
         if do_whisper_model {
             self.start_deps_job(DepsJob::WhisperModel(whisper_model));
         }
+        if do_cohere_runtime {
+            // Reinstall: drop venv marker by removing Scripts/python (full wipe is heavy; re-run pip)
+            self.start_deps_job(DepsJob::CohereRuntime);
+        }
+        if do_cohere_model {
+            self.start_deps_job(DepsJob::CohereModel(cohere_kind));
+        }
         if do_dpdf {
             self.start_deps_job(DepsJob::DpdfModel(dpdf_model));
         }
         if do_inworld {
             self.start_deps_job(DepsJob::InworldModel);
+        }
+        if do_clear {
+            self.start_deps_job(DepsJob::ClearModel(clear_variant));
         }
         if do_uvr5 {
             self.start_deps_job(DepsJob::Uvr5Model(uvr_model));
@@ -605,6 +719,99 @@ impl SettingsUi {
                 });
             });
         self.show_warmth = open;
+    }
+
+    fn clear(&mut self, ctx: &Context, config: &mut AppConfig) {
+        let mut open = self.show_clear;
+        config.clear.normalize();
+        let ready = clear_model_ready(config.clear.variant);
+        egui::Window::new(tr("settings.clear_title"))
+            .id(Id::new("cs_settings_clear"))
+            .open(&mut open)
+            .resizable(true)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(tr("settings.clear_blurb"))
+                        .strong()
+                        .size(14.0),
+                );
+                ui.label(
+                    RichText::new(tr("settings.clear_hint"))
+                        .weak()
+                        .small(),
+                );
+                ui.add_space(8.0);
+
+                ui.label(RichText::new(tr("settings.clear_variant")).strong());
+                ui.horizontal(|ui| {
+                    for v in [ClearVariant::Studio, ClearVariant::Natural] {
+                        if ui
+                            .selectable_label(config.clear.variant == v, v.label())
+                            .clicked()
+                        {
+                            config.clear.variant = v;
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new(tr("settings.clear_variant_hint"))
+                        .weak()
+                        .small(),
+                );
+
+                ui.add_space(8.0);
+                ui.label(RichText::new(tr("settings.clear_strength")).strong());
+                ui.add(
+                    egui::Slider::new(&mut config.clear.strength, 0.0..=1.0)
+                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                        .custom_parser(|s| {
+                            let t = s.trim().trim_end_matches('%');
+                            t.parse::<f64>().ok().map(|v| if v > 1.0 { v / 100.0 } else { v })
+                        }),
+                );
+
+                ui.add_space(8.0);
+                if ui.button(tr("settings.clear_reset")).clicked() {
+                    config.clear = cs_clear::ClearParams::default();
+                }
+
+                ui.separator();
+                ui.label(
+                    RichText::new(format!(
+                        "Modèle : {} @ 48 kHz",
+                        config.clear.variant.onnx_file()
+                    ))
+                    .monospace()
+                    .small(),
+                );
+                ui.label(
+                    RichText::new(format!("Dossier : {}", clear_models_dir().display()))
+                        .monospace()
+                        .small()
+                        .weak(),
+                );
+                ui.add_space(6.0);
+                if ready {
+                    ui.label(
+                        RichText::new(tr("settings.clear_ready"))
+                            .color(Color32::from_rgb(80, 180, 100)),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(tr("settings.clear_missing"))
+                            .color(Color32::from_rgb(200, 140, 40)),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "✓ desert-ant-labs/clear ONNX — Denoise + dereverb (DeepFilterNet3)",
+                    )
+                    .color(Color32::from_rgb(80, 180, 100)),
+                );
+            });
+        self.show_clear = open;
     }
 
     fn dpdf(&mut self, ctx: &Context, config: &mut AppConfig) {
@@ -786,7 +993,7 @@ impl SettingsUi {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "✓ ONNX Runtime natif — conversion mrfakename/voice-isolator-onnx (Apache-2.0)",
+                        "✓ ONNX realtime (streaming) — moonbox-dev/voice-isolator-realtime-ONNX fp16",
                     )
                     .color(Color32::from_rgb(80, 180, 100)),
                 );
@@ -799,35 +1006,107 @@ impl SettingsUi {
         egui::Window::new(tr("settings.whisper"))
             .id(Id::new("cs_settings_whisper"))
             .open(&mut open)
+            .default_width(420.0)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("CLI");
-                    ui.text_edit_singleline(&mut config.whisper.cli_path);
-                    if ui.button(tr("btn.choose")).clicked() {
-                        if let Some(p) = rfd::FileDialog::new().pick_file() {
-                            config.whisper.cli_path = p.display().to_string();
-                        }
-                    }
-                });
-                let discovered = list_discovered_models();
-                egui::ComboBox::from_label("model")
-                    .selected_text(&config.whisper.model)
+                let engine_label = match config.whisper.engine {
+                    SttEngine::Whisper => tr("settings.stt_whisper"),
+                    SttEngine::Cohere => tr("settings.stt_cohere"),
+                };
+                egui::ComboBox::from_label(tr("settings.stt_engine"))
+                    .selected_text(engine_label)
                     .show_ui(ui, |ui| {
-                        for m in MODEL_NAMES {
-                            ui.selectable_value(&mut config.whisper.model, (*m).to_string(), *m);
-                        }
-                        if !discovered.is_empty() {
-                            ui.separator();
-                            for m in &discovered {
-                                let label = format!("{} ({})", m.name, m.source_label());
-                                ui.selectable_value(
-                                    &mut config.whisper.model,
-                                    m.name.clone(),
-                                    label,
-                                );
-                            }
-                        }
+                        ui.selectable_value(
+                            &mut config.whisper.engine,
+                            SttEngine::Whisper,
+                            tr("settings.stt_whisper"),
+                        );
+                        ui.selectable_value(
+                            &mut config.whisper.engine,
+                            SttEngine::Cohere,
+                            tr("settings.stt_cohere"),
+                        );
                     });
+
+                ui.add_space(4.0);
+                match config.whisper.engine {
+                    SttEngine::Whisper => {
+                        ui.horizontal(|ui| {
+                            ui.label("CLI");
+                            ui.text_edit_singleline(&mut config.whisper.cli_path);
+                            if ui.button(tr("btn.choose")).clicked() {
+                                if let Some(p) = rfd::FileDialog::new().pick_file() {
+                                    config.whisper.cli_path = p.display().to_string();
+                                }
+                            }
+                        });
+                        let discovered = list_discovered_models();
+                        egui::ComboBox::from_label("model")
+                            .selected_text(&config.whisper.model)
+                            .show_ui(ui, |ui| {
+                                for m in MODEL_NAMES {
+                                    ui.selectable_value(
+                                        &mut config.whisper.model,
+                                        (*m).to_string(),
+                                        *m,
+                                    );
+                                }
+                                if !discovered.is_empty() {
+                                    ui.separator();
+                                    for m in &discovered {
+                                        let label =
+                                            format!("{} ({})", m.name, m.source_label());
+                                        ui.selectable_value(
+                                            &mut config.whisper.model,
+                                            m.name.clone(),
+                                            label,
+                                        );
+                                    }
+                                }
+                            });
+                    }
+                    SttEngine::Cohere => {
+                        let kind = config.whisper.cohere_kind();
+                        egui::ComboBox::from_label(tr("settings.cohere_model"))
+                            .selected_text(kind.label())
+                            .show_ui(ui, |ui| {
+                                for k in CohereModelKind::ALL {
+                                    if ui
+                                        .selectable_label(
+                                            kind == *k,
+                                            k.label(),
+                                        )
+                                        .clicked()
+                                    {
+                                        config.whisper.cohere_model = k.as_str().to_string();
+                                    }
+                                }
+                            });
+                        let mode_label = match config.whisper.transcript_mode {
+                            CohereTranscriptMode::Verbatim => tr("settings.cohere_verbatim"),
+                            CohereTranscriptMode::Clean => tr("settings.cohere_clean"),
+                        };
+                        egui::ComboBox::from_label(tr("settings.cohere_mode"))
+                            .selected_text(mode_label)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut config.whisper.transcript_mode,
+                                    CohereTranscriptMode::Verbatim,
+                                    tr("settings.cohere_verbatim"),
+                                );
+                                ui.selectable_value(
+                                    &mut config.whisper.transcript_mode,
+                                    CohereTranscriptMode::Clean,
+                                    tr("settings.cohere_clean"),
+                                );
+                            });
+                        ui.label(
+                            RichText::new(cohere_detection_status(kind))
+                                .weak()
+                                .small(),
+                        );
+                    }
+                }
+
                 egui::ComboBox::from_label("language")
                     .selected_text(&config.whisper.language)
                     .show_ui(ui, |ui| {
@@ -838,6 +1117,15 @@ impl SettingsUi {
                             ("de", "de"),
                             ("es", "es"),
                             ("it", "it"),
+                            ("pt", "pt"),
+                            ("nl", "nl"),
+                            ("pl", "pl"),
+                            ("el", "el"),
+                            ("ar", "ar"),
+                            ("zh", "zh"),
+                            ("ja", "ja"),
+                            ("ko", "ko"),
+                            ("vi", "vi"),
                             ("french", "french"),
                             ("english", "english"),
                         ] {
@@ -872,8 +1160,10 @@ impl SettingsUi {
                             "json",
                         );
                     });
-                let status = cs_whisper::detection_status(&config.whisper.cli_path);
-                ui.label(RichText::new(status).weak().small());
+                if config.whisper.engine == SttEngine::Whisper {
+                    let status = detection_status(&config.whisper.cli_path);
+                    ui.label(RichText::new(status).weak().small());
+                }
             });
         self.show_whisper = open;
     }

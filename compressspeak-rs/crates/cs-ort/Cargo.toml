@@ -1,0 +1,12 @@
+[package]
+name = "cs-ort"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Environnement ONNX Runtime partagé (un seul par process)"
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-rustls", "directml"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-rustls"] }

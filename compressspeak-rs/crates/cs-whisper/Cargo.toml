@@ -14,4 +14,5 @@ directories = { workspace = true }
 ureq = { workspace = true }
 which = { workspace = true }
 cs-ffmpeg = { workspace = true }
+cs-cohere = { workspace = true }
 tempfile = { workspace = true }

@@ -1,26 +1,14 @@
 //! ONNX Runtime session for UVR MDX-Net models.
 
 use crate::stft::{MdxParams, Stft, DIM_T, HOP};
-use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
 use rustfft::num_complex::Complex32;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
 
-static ENV: OnceLock<Arc<Environment>> = OnceLock::new();
-
-fn environment() -> Result<&'static Arc<Environment>, String> {
-    if let Some(env) = ENV.get() {
-        return Ok(env);
-    }
-    let env = ort::init()
-        .with_name("compressspeak-uvr")
-        .build()
-        .map_err(|e| e.to_string())?;
-    let _ = ENV.set(Arc::new(env));
-    ENV.get().ok_or_else(|| "ORT env".into())
+fn environment() -> Result<&'static std::sync::Arc<ort::environment::Environment>, String> {
+    cs_ort::environment()
 }
 
 pub struct MdxSession {

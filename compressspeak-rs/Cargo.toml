@@ -4,9 +4,12 @@ members = [
     "crates/cs-core",
     "crates/cs-ffmpeg",
     "crates/cs-warmth",
+    "crates/cs-ort",
     "crates/cs-dpdf",
+    "crates/cs-clear",
     "crates/cs-inworld",
     "crates/cs-whisper",
+    "crates/cs-cohere",
     "crates/cs-uvr5",
     "crates/compressspeak",
 ]
@@ -43,7 +46,10 @@ hex = "0.4"
 cs-core = { path = "crates/cs-core" }
 cs-ffmpeg = { path = "crates/cs-ffmpeg" }
 cs-warmth = { path = "crates/cs-warmth" }
+cs-ort = { path = "crates/cs-ort" }
 cs-dpdf = { path = "crates/cs-dpdf" }
+cs-clear = { path = "crates/cs-clear" }
 cs-inworld = { path = "crates/cs-inworld" }
 cs-whisper = { path = "crates/cs-whisper" }
+cs-cohere = { path = "crates/cs-cohere" }
 cs-uvr5 = { path = "crates/cs-uvr5" }

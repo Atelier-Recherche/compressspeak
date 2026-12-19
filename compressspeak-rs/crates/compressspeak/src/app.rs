@@ -12,7 +12,7 @@ use cs_core::{
 };
 use cs_ffmpeg::{build_preview_command, ffmpeg_available, resolve_ffmpeg, run_command};
 use cs_uvr5::is_available as uvr5_available; // always true (native ONNX)
-use cs_whisper::{detection_status as whisper_detection_status, is_available as whisper_available};
+use cs_whisper::SttEngine;
 use eframe::App;
 use egui::{Align, Align2, Color32, Id, Layout, Order, RichText};
 use std::path::PathBuf;
@@ -63,17 +63,17 @@ impl CompressSpeakApp {
         } else {
             app.log(tr("status.uvr5_missing"));
         }
-        if whisper_available(&app.config.whisper.cli_path) {
+        if app.config.whisper.stt_available() {
             app.log(format!(
                 "{} — {}",
                 tr("status.whisper_ok"),
-                whisper_detection_status(&app.config.whisper.cli_path)
+                app.config.whisper.stt_status()
             ));
         } else {
             app.log(format!(
                 "{} — {}",
                 tr("status.whisper_missing"),
-                whisper_detection_status(&app.config.whisper.cli_path)
+                app.config.whisper.stt_status()
             ));
         }
         app
@@ -255,16 +255,20 @@ impl CompressSpeakApp {
             self.log(tr("transcribe.none_checked"));
             return;
         }
-        if !whisper_available(&self.config.whisper.cli_path) {
+        if !self.config.whisper.stt_available() {
             self.log(format!(
                 "{} — {}",
                 tr("status.whisper_missing"),
-                whisper_detection_status(&self.config.whisper.cli_path)
+                self.config.whisper.stt_status()
             ));
             return;
         }
         self.busy = true;
-        self.log("Transcription…");
+        let engine = match self.config.whisper.engine {
+            SttEngine::Whisper => "Whisper",
+            SttEngine::Cohere => "Cohere",
+        };
+        self.log(format!("Transcription ({engine})…"));
         let _ = self.config.save();
         self.pipeline = Some(spawn_transcribe_only(items, self.config.clone()));
     }
@@ -325,7 +329,10 @@ impl CompressSpeakApp {
         self.selected = Some(i);
         let path = self.queue[i].path.clone();
         match self.player.load(&path) {
-            Ok(()) => {}
+            Ok(()) => {
+                // Charge en pause : prêt pour lecture / aperçu.
+                self.log(format!("Chargé: {}", self.queue[i].display_name()));
+            }
             Err(e) => self.log(format!("Lecture: {e}")),
         }
     }
@@ -447,6 +454,7 @@ impl CompressSpeakApp {
 
         let mut open_conversion = false;
         let mut open_warmth = false;
+        let mut open_clear = false;
         let mut open_dpdf = false;
         let mut open_inworld = false;
         let mut open_whisper = false;
@@ -475,6 +483,10 @@ impl CompressSpeakApp {
                         }
                         if ui.button(tr("settings.warmth")).clicked() {
                             open_warmth = true;
+                            close_popup = true;
+                        }
+                        if ui.button(tr("settings.clear")).clicked() {
+                            open_clear = true;
                             close_popup = true;
                         }
                         if ui.button(tr("settings.dpdf")).clicked() {
@@ -557,6 +569,9 @@ impl CompressSpeakApp {
         if open_warmth {
             self.settings.show_warmth = true;
         }
+        if open_clear {
+            self.settings.show_clear = true;
+        }
         if open_dpdf {
             self.settings.show_dpdf = true;
         }
@@ -621,66 +636,73 @@ impl CompressSpeakApp {
                         let spinning = self.queue[i].status == ItemStatus::Running;
                         let progress = self.queue[i].progress;
 
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = cols.gap;
-                            queue_cell(ui, cols.prog, |ui| {
-                                progress_ring(ui, progress, spinning);
-                            });
-                            queue_cell(ui, cols.file, |ui| {
-                                let name = self.queue[i].display_name();
-                                let resp = ui.add_sized(
-                                    egui::vec2(cols.file, 28.0),
-                                    egui::SelectableLabel::new(
-                                        selected,
-                                        RichText::new(name).size(14.5).color(if selected {
-                                            Color32::from_rgb(100, 180, 255)
-                                        } else {
-                                            ui.visuals().text_color()
-                                        }),
-                                    ),
-                                );
-                                if resp.clicked() {
-                                    load_idx = Some(i);
-                                }
-                            });
-                            queue_cell(ui, cols.gain, |ui| {
-                                ui.add_sized(
-                                    egui::vec2(cols.gain, 28.0),
-                                    egui::DragValue::new(&mut self.queue[i].gain_db)
-                                        .range(-30..=60)
-                                        .suffix(" dB"),
-                                );
-                            });
-                            // Isoler → Transcrire → Mixage → Nettoyer
-                            queue_cell(ui, cols.toggle, |ui| {
-                                ui.vertical_centered(|ui| {
-                                    let item = &mut self.queue[i];
-                                    let r = toggle_switch(ui, &mut item.isolate, uvr_ok);
-                                    if r.changed() && item.isolate {
-                                        item.clean = CleanMode::Off;
+                        ui.push_id(i, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = cols.gap;
+                                queue_cell(ui, cols.prog, |ui| {
+                                    progress_ring(ui, progress, spinning);
+                                });
+                                queue_cell(ui, cols.file, |ui| {
+                                    let name = self.queue[i].display_name();
+                                    let resp = ui.add_sized(
+                                        egui::vec2(cols.file, 28.0),
+                                        egui::SelectableLabel::new(
+                                            selected,
+                                            RichText::new(name).size(14.5).color(if selected {
+                                                Color32::from_rgb(100, 180, 255)
+                                            } else {
+                                                ui.visuals().text_color()
+                                            }),
+                                        ),
+                                    );
+                                    if resp.clicked() {
+                                        load_idx = Some(i);
                                     }
                                 });
-                            });
-                            queue_cell(ui, cols.toggle, |ui| {
-                                ui.vertical_centered(|ui| {
-                                    toggle_switch(ui, &mut self.queue[i].transcribe, true);
+                                queue_cell(ui, cols.gain, |ui| {
+                                    ui.add_sized(
+                                        egui::vec2(cols.gain, 28.0),
+                                        egui::DragValue::new(&mut self.queue[i].gain_db)
+                                            .range(-30..=60)
+                                            .suffix(" dB"),
+                                    );
                                 });
-                            });
-                            queue_cell(ui, cols.toggle, |ui| {
-                                ui.vertical_centered(|ui| {
-                                    toggle_switch(ui, &mut self.queue[i].warmth, true);
+                                // Isoler → Transcrire → Mixage → Nettoyer
+                                queue_cell(ui, cols.toggle, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        let item = &mut self.queue[i];
+                                        let r = toggle_switch(ui, &mut item.isolate, uvr_ok);
+                                        if r.changed() && item.isolate {
+                                            item.clean = CleanMode::Off;
+                                        }
+                                    });
                                 });
-                            });
-                            queue_cell(ui, cols.toggle, |ui| {
-                                ui.vertical_centered(|ui| {
-                                    let isolate = self.queue[i].isolate;
-                                    clean_mode_combo(ui, &mut self.queue[i].clean, !isolate);
+                                queue_cell(ui, cols.toggle, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        toggle_switch(ui, &mut self.queue[i].transcribe, true);
+                                    });
                                 });
-                            });
-                            queue_cell(ui, cols.del, |ui| {
-                                if delete_button(ui).clicked() {
-                                    remove = Some(i);
-                                }
+                                queue_cell(ui, cols.toggle, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        toggle_switch(ui, &mut self.queue[i].warmth, true);
+                                    });
+                                });
+                                queue_cell(ui, cols.toggle, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        let isolate = self.queue[i].isolate;
+                                        clean_mode_combo(
+                                            ui,
+                                            &mut self.queue[i].clean,
+                                            !isolate,
+                                            ("clean_mode", i),
+                                        );
+                                    });
+                                });
+                                queue_cell(ui, cols.del, |ui| {
+                                    if delete_button(ui).clicked() {
+                                        remove = Some(i);
+                                    }
+                                });
                             });
                         });
                     }
@@ -776,7 +798,7 @@ impl CompressSpeakApp {
             });
             queue_cell(ui, cols.toggle, |ui| {
                 ui.vertical_centered(|ui| {
-                    if clean_mode_combo(ui, &mut clean, true).changed() {
+                    if clean_mode_combo(ui, &mut clean, true, "clean_mode_bulk").changed() {
                         self.bulk_set_clean(clean);
                     }
                 });
@@ -1002,13 +1024,19 @@ enum BulkField {
     Warmth,
 }
 
-fn clean_mode_combo(ui: &mut egui::Ui, mode: &mut CleanMode, enabled: bool) -> egui::Response {
+fn clean_mode_combo(
+    ui: &mut egui::Ui,
+    mode: &mut CleanMode,
+    enabled: bool,
+    id_salt: impl std::hash::Hash,
+) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
-        egui::ComboBox::from_id_salt(ui.id().with("clean_mode"))
+        egui::ComboBox::from_id_salt(id_salt)
             .width(ui.available_width().max(64.0))
             .selected_text(mode.label())
             .show_ui(ui, |ui| {
                 ui.selectable_value(mode, CleanMode::Off, CleanMode::Off.label());
+                ui.selectable_value(mode, CleanMode::Clear, CleanMode::Clear.label());
                 ui.selectable_value(mode, CleanMode::Dpdf, CleanMode::Dpdf.label());
                 ui.selectable_value(mode, CleanMode::Inworld, CleanMode::Inworld.label());
             })

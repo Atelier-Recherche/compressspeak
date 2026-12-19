@@ -4,7 +4,9 @@
 mod engine;
 mod stft;
 
-use cs_ffmpeg::{build_mono_wav_command, resolve_ffmpeg, run_command};
+use cs_ffmpeg::{
+    build_mono_wav_command, probe_duration_sec, resolve_ffmpeg, run_command_with_progress,
+};
 use engine::DpdfSession;
 #[cfg(test)]
 use engine::enhance_mono;
@@ -257,38 +259,82 @@ pub fn apply_dpdf(
     params: &DpdfParams,
     data_dir: Option<&Path>,
 ) -> Result<(), DpdfError> {
+    apply_dpdf_with_progress(input, output, params, data_dir, |_| {}, |_| {})
+}
+
+pub fn apply_dpdf_with_progress(
+    input: &Path,
+    output: &Path,
+    params: &DpdfParams,
+    data_dir: Option<&Path>,
+    mut on_progress: impl FnMut(u8),
+    mut on_log: impl FnMut(String),
+) -> Result<(), DpdfError> {
     let mut params = params.clone();
     params.normalize();
     let model_id = params.model.clone();
     let sr = params.sample_rate_hz();
 
+    on_progress(1);
     let ffmpeg = resolve_ffmpeg(data_dir).map_err(|e| DpdfError::Ffmpeg(e.to_string()))?;
+    let dur_in = probe_duration_sec(&ffmpeg, input).unwrap_or(0.0);
+    on_log(format!(
+        "DPDF: FFmpeg → WAV mono {sr} Hz (durée ≈ {:.0} s)…",
+        dur_in
+    ));
     let tmp = tempfile::tempdir()?;
     let wav_in = tmp.path().join(format!("input_{sr}.wav"));
     let cmd = build_mono_wav_command(&ffmpeg, input, &wav_in, sr);
-    run_command(&cmd).map_err(|e| DpdfError::Ffmpeg(e.to_string()))?;
+    run_command_with_progress(&cmd, dur_in, |p| {
+        on_progress((1 + (p as u16 * 10) / 100).min(11) as u8);
+    })
+    .map_err(|e| DpdfError::Ffmpeg(e.to_string()))?;
+    on_progress(12);
 
+    on_log(format!("DPDF: chargement modèle {model_id}…"));
     get_session(&model_id)?;
     let (audio, file_sr) = read_wav_mono_f32(&wav_in)?;
+    let audio_sec = audio.len() as f64 / f64::from(file_sr.max(1));
+    on_log(format!(
+        "DPDF: {audio_sec:.0} s @ {file_sr} Hz — isolation hop-par-hop…"
+    ));
+    on_progress(15);
 
     let enhanced = {
         let mut cache = session_cache().lock();
         let session = cache
             .get_mut(&model_id)
             .ok_or_else(|| DpdfError::Engine("session absente".into()))?;
-        engine::enhance_mono(&audio, session, params.attn_limit_db).map_err(DpdfError::Engine)?
+        on_log(format!("DPDF: backend {}", session.backend));
+        let t0 = std::time::Instant::now();
+        let mut first = true;
+        engine::enhance_mono_with_progress(&audio, session, params.attn_limit_db, |done, total| {
+            let t = total.max(1);
+            let pct = 15u32 + (done as u32 * 80) / t as u32;
+            on_progress(pct.min(95) as u8);
+            if first || done == t || done % ((t / 10).max(1)) == 0 {
+                first = false;
+                let elapsed = t0.elapsed().as_secs_f64();
+                let processed = audio_sec * (done as f64 / t as f64);
+                let rtf = elapsed / processed.max(1e-6);
+                let eta = (audio_sec - processed).max(0.0) * rtf / 60.0;
+                on_log(format!(
+                    "DPDF: hop {done}/{t} — RTF ≈ {rtf:.2}, reste ≈ {eta:.0} min"
+                ));
+            }
+        })
+        .map_err(DpdfError::Engine)?
     };
 
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)?;
     }
     write_wav_pcm16(output, &enhanced, file_sr)?;
-    tracing::info!(
-        "DPDFNet natif OK {} / {} → {}",
-        params.sample_rate,
-        params.model_label,
-        output.display()
-    );
+    on_progress(100);
+    on_log(format!(
+        "DPDF OK {} / {}",
+        params.sample_rate, params.model_label
+    ));
     Ok(())
 }
 

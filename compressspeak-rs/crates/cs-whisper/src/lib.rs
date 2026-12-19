@@ -128,6 +128,23 @@ impl DiscoveredModel {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SttEngine {
+    #[default]
+    Whisper,
+    Cohere,
+}
+
+impl SttEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Whisper => "whisper",
+            Self::Cohere => "cohere",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WhisperParams {
     pub model: String,
@@ -135,6 +152,19 @@ pub struct WhisperParams {
     pub format: TranscriptFormat,
     /// Optional path to whisper-cli / main.exe / vibe-server.exe
     pub cli_path: String,
+    /// Whisper (default) or Cohere Transformers backend.
+    #[serde(default)]
+    pub engine: SttEngine,
+    /// Cohere model id stem (`cohere-transcribe-2.0` / `…-nano`).
+    #[serde(default = "default_cohere_model")]
+    pub cohere_model: String,
+    /// Cohere verbatim / clean transcript style.
+    #[serde(default)]
+    pub transcript_mode: cs_cohere::TranscriptMode,
+}
+
+fn default_cohere_model() -> String {
+    cs_cohere::CohereModelKind::Full.as_str().to_string()
 }
 
 impl Default for WhisperParams {
@@ -144,6 +174,30 @@ impl Default for WhisperParams {
             language: "fr".into(),
             format: TranscriptFormat::Txt,
             cli_path: String::new(),
+            engine: SttEngine::Whisper,
+            cohere_model: default_cohere_model(),
+            transcript_mode: cs_cohere::TranscriptMode::Verbatim,
+        }
+    }
+}
+
+impl WhisperParams {
+    pub fn cohere_kind(&self) -> cs_cohere::CohereModelKind {
+        cs_cohere::CohereModelKind::from_str_lossy(&self.cohere_model)
+    }
+
+    /// Engine ready for the currently selected STT backend.
+    pub fn stt_available(&self) -> bool {
+        match self.engine {
+            SttEngine::Whisper => is_available(&self.cli_path),
+            SttEngine::Cohere => cs_cohere::is_available(self.cohere_kind()),
+        }
+    }
+
+    pub fn stt_status(&self) -> String {
+        match self.engine {
+            SttEngine::Whisper => detection_status(&self.cli_path),
+            SttEngine::Cohere => cs_cohere::detection_status(self.cohere_kind()),
         }
     }
 }
@@ -1201,6 +1255,19 @@ pub fn transcribe(
     params: &WhisperParams,
     data_dir: Option<&Path>,
 ) -> Result<PathBuf, WhisperError> {
+    if params.engine == SttEngine::Cohere {
+        let kind = params.cohere_kind();
+        return cs_cohere::transcribe(
+            input,
+            output_without_ext,
+            params.format.as_str(),
+            &params.language,
+            kind,
+            params.transcript_mode,
+        )
+        .map_err(|e| WhisperError::Failed(e.to_string()));
+    }
+
     let engine = resolve_whisper_engine(&params.cli_path).ok_or(WhisperError::CliNotFound)?;
     let (model_path, model_src) = resolve_model(&params.model)?;
     tracing::info!(

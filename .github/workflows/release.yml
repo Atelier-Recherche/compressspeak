@@ -58,29 +58,50 @@ jobs:
             & ./scripts/fetch-ffmpeg.ps1
           }
 
-      - name: Pack Windows
+      - name: Pack Windows (zip + Setup.exe)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.TrimStart('v')
           $name = "compressspeak-$tag-${{ matrix.artifact }}"
           $dir = "pack/$name"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item compressspeak-rs/target/release/compressspeak.exe $dir/
+
+          # Layout plat : ffmpeg.exe à côté de l'exe (pas de vendor/)
           $ff = "compressspeak-rs/vendor/ffmpeg/windows/ffmpeg.exe"
           if (Test-Path $ff) {
-            New-Item -ItemType Directory -Force -Path "$dir/vendor/ffmpeg/windows" | Out-Null
-            Copy-Item $ff "$dir/vendor/ffmpeg/windows/"
+            Copy-Item $ff "$dir/ffmpeg.exe"
             $probe = "compressspeak-rs/vendor/ffmpeg/windows/ffprobe.exe"
-            if (Test-Path $probe) { Copy-Item $probe "$dir/vendor/ffmpeg/windows/" }
+            if (Test-Path $probe) { Copy-Item $probe "$dir/ffprobe.exe" }
           }
+
           @(
             "CompressSpeak $tag (Windows x64)",
             "Run compressspeak.exe from this folder.",
-            "FFmpeg is under vendor/ffmpeg/windows when bundled."
+            "FFmpeg is bundled as ffmpeg.exe next to the binary when available."
           ) | Set-Content -Encoding utf8 "$dir/README-run.txt"
+
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "$dir/*" -DestinationPath "dist/$name.zip" -Force
+
+          # Inno Setup → CompressSpeak-Setup-vX.Y.Z.exe
+          choco install innosetup -y --no-progress
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe introuvable après installation Inno Setup"
+          }
+          $srcAbs = (Resolve-Path $dir).Path
+          & $iscc "/DMyAppVersion=$ver" "/DSourceDir=$srcAbs" packaging/windows/compressspeak.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC a échoué (code $LASTEXITCODE)" }
+          $setup = "dist/CompressSpeak-Setup-v$ver.exe"
+          if (-not (Test-Path $setup)) {
+            throw "Setup manquant: $setup"
+          }
 
       - name: Pack macOS
         if: runner.os == 'macOS'
@@ -148,5 +169,6 @@ jobs:
           files: |
             release-assets/*.zip
             release-assets/*.tar.gz
+            release-assets/*.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -3,12 +3,13 @@
 use crate::config::{data_dir, AppConfig};
 use crate::queue::{CleanMode, ItemStatus, QueueItem};
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use cs_dpdf::apply_dpdf;
+use cs_clear::apply_clear_with_progress;
+use cs_dpdf::apply_dpdf_with_progress;
 use cs_ffmpeg::{
     build_convert_command, ffmpeg_available, probe_duration_sec, resolve_ffmpeg,
     run_command_with_progress,
 };
-use cs_inworld::apply_inworld;
+use cs_inworld::apply_inworld_with_progress;
 use cs_uvr5::separate_vocals;
 use cs_warmth::apply_warmth;
 use cs_whisper::transcribe;
@@ -182,8 +183,25 @@ fn do_convert(
     } else if item.clean == CleanMode::Dpdf {
         let _ = tx.send(PipelineEvent::Log(format!("DPDF: {}", item.display_name())));
         let out = tmp.path().join("dpdf.wav");
-        apply_dpdf(&work, &out, &config.dpdf, Some(data))
-            .map_err(|e| PipelineError::Msg(e.to_string()))?;
+        let tx_dp = tx.clone();
+        let tx_log = tx.clone();
+        apply_dpdf_with_progress(
+            &work,
+            &out,
+            &config.dpdf,
+            Some(data),
+            |p| {
+                let mapped = ((p as u16 * 70) / 100) as u8;
+                let _ = tx_dp.send(PipelineEvent::ItemProgress {
+                    index,
+                    progress: mapped.max(1),
+                });
+            },
+            |msg| {
+                let _ = tx_log.send(PipelineEvent::Log(msg));
+            },
+        )
+        .map_err(|e| PipelineError::Msg(e.to_string()))?;
         work = out;
     } else if item.clean == CleanMode::Inworld {
         let _ = tx.send(PipelineEvent::Log(format!(
@@ -191,8 +209,52 @@ fn do_convert(
             item.display_name()
         )));
         let out = tmp.path().join("inworld.wav");
-        apply_inworld(&work, &out, &config.inworld, Some(data))
-            .map_err(|e| PipelineError::Msg(e.to_string()))?;
+        let tx_iw = tx.clone();
+        let tx_log = tx.clone();
+        apply_inworld_with_progress(
+            &work,
+            &out,
+            &config.inworld,
+            Some(data),
+            |p| {
+                // 0–70 % = nettoyage Inworld
+                let mapped = ((p as u16 * 70) / 100) as u8;
+                let _ = tx_iw.send(PipelineEvent::ItemProgress {
+                    index,
+                    progress: mapped.max(1),
+                });
+            },
+            |msg| {
+                let _ = tx_log.send(PipelineEvent::Log(msg));
+            },
+        )
+        .map_err(|e| PipelineError::Msg(e.to_string()))?;
+        work = out;
+    } else if item.clean == CleanMode::Clear {
+        let _ = tx.send(PipelineEvent::Log(format!(
+            "Clear: {}",
+            item.display_name()
+        )));
+        let out = tmp.path().join("clear.wav");
+        let tx_cl = tx.clone();
+        let tx_log = tx.clone();
+        apply_clear_with_progress(
+            &work,
+            &out,
+            &config.clear,
+            Some(data),
+            |p| {
+                let mapped = ((p as u16 * 70) / 100) as u8;
+                let _ = tx_cl.send(PipelineEvent::ItemProgress {
+                    index,
+                    progress: mapped.max(1),
+                });
+            },
+            |msg| {
+                let _ = tx_log.send(PipelineEvent::Log(msg));
+            },
+        )
+        .map_err(|e| PipelineError::Msg(e.to_string()))?;
         work = out;
     }
 
@@ -202,6 +264,10 @@ fn do_convert(
             "Mixage: {}",
             item.display_name()
         )));
+        let _ = tx.send(PipelineEvent::ItemProgress {
+            index,
+            progress: 72,
+        });
         let out = tmp.path().join("mix.wav");
         apply_warmth(&work, &out, &config.warmth)
             .map_err(|e| PipelineError::Msg(e.to_string()))?;
@@ -212,13 +278,19 @@ fn do_convert(
     if let Some(parent) = out_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| PipelineError::Msg(e.to_string()))?;
     }
+    let _ = tx.send(PipelineEvent::Log(format!(
+        "Encodage Opus: {}",
+        item.display_name()
+    )));
     let duration = probe_duration_sec(&ffmpeg, &work).unwrap_or(0.0);
     let cmd = build_convert_command(&ffmpeg, &work, &out_path, item.gain_db, &config.conversion);
     let txc = tx.clone();
     run_command_with_progress(&cmd, duration, |p| {
+        // 70–99 % = encodage FFmpeg (évite de redescendre sous le nettoyage)
+        let mapped = 70 + ((p as u16 * 29) / 100) as u8;
         let _ = txc.send(PipelineEvent::ItemProgress {
             index,
-            progress: p,
+            progress: mapped.min(99),
         });
     })
     .map_err(|e| PipelineError::Msg(e.to_string()))?;

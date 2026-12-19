@@ -1,0 +1,27 @@
+[package]
+name = "cs-clear"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Desert Ant Clear speech enhancement (ONNX, DeepFilterNet3 frontend)"
+
+[dependencies]
+thiserror = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+hound = { workspace = true }
+directories = { workspace = true }
+cs-ffmpeg = { workspace = true }
+cs-ort = { workspace = true }
+tempfile = { workspace = true }
+ureq = { workspace = true }
+parking_lot = { workspace = true }
+num-complex = "0.4"
+realfft = "3.4"
+itertools = "0.14"
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-rustls", "directml"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-rustls"] }

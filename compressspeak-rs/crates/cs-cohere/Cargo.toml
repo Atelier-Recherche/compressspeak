@@ -1,0 +1,14 @@
+[package]
+name = "cs-cohere"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cohere Transcribe 2.x via Python Transformers worker"
+
+[dependencies]
+thiserror = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+directories = { workspace = true }
+which = { workspace = true }
+tempfile = { workspace = true }

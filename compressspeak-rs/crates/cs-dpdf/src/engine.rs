@@ -1,25 +1,9 @@
 //! ONNX Runtime session for Ceva DPDFNet streaming models.
 
-use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::TensorRef;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
-
-static ENV: OnceLock<Arc<Environment>> = OnceLock::new();
-
-fn environment() -> Result<&'static Arc<Environment>, String> {
-    if let Some(env) = ENV.get() {
-        return Ok(env);
-    }
-    let env = ort::init()
-        .with_name("compressspeak-dpdf")
-        .build()
-        .map_err(|e| e.to_string())?;
-    let _ = ENV.set(Arc::new(env));
-    ENV.get().ok_or_else(|| "ORT env".into())
-}
 
 pub struct DpdfSession {
     session: Session,
@@ -31,20 +15,36 @@ pub struct DpdfSession {
     in_state: String,
     out_spec: String,
     out_state: String,
+    pub backend: String,
+}
+
+fn cpu_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
 }
 
 impl DpdfSession {
+    /// CPU multi-thread only: hop-par-hop + DirectML est plus lent (launch overhead).
     pub fn load(path: &Path) -> Result<Self, String> {
-        let env = environment()?;
+        Self::load_cpu(path)
+    }
+
+    fn load_cpu(path: &Path) -> Result<Self, String> {
+        let n = cpu_threads();
+        let env = cs_ort::environment()?;
         let session = Session::builder(env)
             .map_err(|e| e.to_string())?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| e.to_string())?
-            .with_intra_threads(1)
+            .with_intra_threads(n)
             .map_err(|e| e.to_string())?
             .commit_from_file(path)
-            .map_err(|e| format!("ONNX {}: {e}", path.display()))?;
+            .map_err(|e| format!("ONNX CPU {}: {e}", path.display()))?;
+        Self::from_session(session, format!("CPU ({n} threads)"))
+    }
 
+    fn from_session(session: Session, backend: String) -> Result<Self, String> {
         let inputs = session.inputs();
         let outputs = session.outputs();
         if inputs.len() < 2 || outputs.len() < 2 {
@@ -113,6 +113,7 @@ impl DpdfSession {
             in_state,
             out_spec,
             out_state,
+            backend,
         })
     }
 
@@ -181,6 +182,18 @@ pub fn enhance_mono(
     session: &mut DpdfSession,
     attn_limit_db: f32,
 ) -> Result<Vec<f32>, String> {
+    enhance_mono_with_progress(samples, session, attn_limit_db, |_, _| {})
+}
+
+pub fn enhance_mono_with_progress<P>(
+    samples: &[f32],
+    session: &mut DpdfSession,
+    attn_limit_db: f32,
+    mut on_progress: P,
+) -> Result<Vec<f32>, String>
+where
+    P: FnMut(usize, usize),
+{
     use crate::stft::{Analysis, Synthesis};
 
     let n_fft = session.n_fft;
@@ -210,6 +223,7 @@ pub fn enhance_mono(
     } else {
         0.0
     };
+    let log_every = (hops / 20).max(1);
 
     for h in 0..hops {
         let hop_in = &input[h * hop..(h + 1) * hop];
@@ -223,6 +237,9 @@ pub fn enhance_mono(
         syn.add_frame(&spec_e, &mut hop_out);
         out.extend_from_slice(&hop_out);
         state.copy_from_slice(&state_out);
+        if h == 0 || h + 1 == hops || (h + 1) % log_every == 0 {
+            on_progress(h + 1, hops);
+        }
     }
 
     let delay = hop * latency_hops;

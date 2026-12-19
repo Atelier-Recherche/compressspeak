@@ -500,7 +500,7 @@ dependencies = [
  "bitflags 2.13.2",
  "cexpr",
  "clang-sys",
- "itertools",
+ "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "regex",
@@ -767,6 +767,8 @@ version = "0.1.1"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
+ "cs-clear",
+ "cs-cohere",
  "cs-core",
  "cs-dpdf",
  "cs-ffmpeg",
@@ -782,6 +784,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "symphonia",
  "tracing",
  "tracing-subscriber",
 ]
@@ -975,12 +978,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "cs-clear"
+version = "0.1.1"
+dependencies = [
+ "cs-ffmpeg",
+ "cs-ort",
+ "directories 6.0.0",
+ "hound",
+ "itertools 0.14.0",
+ "num-complex",
+ "ort",
+ "parking_lot",
+ "realfft",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "cs-cohere"
+version = "0.1.1"
+dependencies = [
+ "directories 6.0.0",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "which",
+]
+
+[[package]]
 name = "cs-core"
 version = "0.1.1"
 dependencies = [
  "anyhow",
  "confy",
  "crossbeam-channel",
+ "cs-clear",
+ "cs-cohere",
  "cs-dpdf",
  "cs-ffmpeg",
  "cs-inworld",
@@ -1000,6 +1037,7 @@ name = "cs-dpdf"
 version = "0.1.1"
 dependencies = [
  "cs-ffmpeg",
+ "cs-ort",
  "directories 6.0.0",
  "hound",
  "ort",
@@ -1031,6 +1069,7 @@ name = "cs-inworld"
 version = "0.1.1"
 dependencies = [
  "cs-ffmpeg",
+ "cs-ort",
  "directories 6.0.0",
  "hound",
  "ort",
@@ -1044,10 +1083,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cs-ort"
+version = "0.1.1"
+dependencies = [
+ "ort",
+]
+
+[[package]]
 name = "cs-uvr5"
 version = "0.1.1"
 dependencies = [
  "cs-ffmpeg",
+ "cs-ort",
  "directories 6.0.0",
  "hound",
  "ort",
@@ -1075,6 +1122,7 @@ dependencies = [
 name = "cs-whisper"
 version = "0.1.1"
 dependencies = [
+ "cs-cohere",
  "cs-ffmpeg",
  "directories 6.0.0",
  "regex",
@@ -2031,6 +2079,15 @@ name = "itertools"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
+dependencies = [
+ "either",
+]
+
+[[package]]
+name = "itertools"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
 dependencies = [
  "either",
 ]
@@ -3239,6 +3296,15 @@ name = "rawpointer"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3"
+
+[[package]]
+name = "realfft"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "538895ccf2006b473aafbe8d72770e21038961ab67aae34f3c577485fc703a7d"
+dependencies = [
+ "rustfft",
+]
 
 [[package]]
 name = "redox_syscall"

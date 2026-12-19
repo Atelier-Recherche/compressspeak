@@ -21,11 +21,14 @@ tracing-subscriber = { workspace = true }
 crossbeam-channel = { workspace = true }
 parking_lot = { workspace = true }
 rodio = { workspace = true }
+symphonia = { workspace = true }
 directories = { workspace = true }
 cs-core = { workspace = true }
 cs-ffmpeg = { workspace = true }
 cs-warmth = { workspace = true }
 cs-dpdf = { workspace = true }
+cs-clear = { workspace = true }
 cs-inworld = { workspace = true }
 cs-whisper = { workspace = true }
+cs-cohere = { workspace = true }
 cs-uvr5 = { workspace = true }
