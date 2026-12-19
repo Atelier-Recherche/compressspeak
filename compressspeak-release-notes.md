@@ -1,6 +1,4 @@
-# CompressSpeak v0.1.1
+# CompressSpeak v0.1.2
 
-4cbc56a Refactor audio processing logic to improve output handling; update UI to display new warmth and DPDF settings in the queue table. Enhance configuration management for better user experience.
-acf5e25 Enhance .gitignore and README; add new settings for warmth and DPDF features in config, i18n, and main window. Update audio processing logic to include new options for output suffix and FLAC retention. Improve UI with additional columns for warmth and DPDF in the queue table.
-ab93024 Add initial implementation of Compress Speak application with core features including audio processing, UI, and configuration management.
-7a02242 first commit
+eb81f1a Add Clear (Desert Ant) noise reduction feature, Cohere transcription engine, Inno Setup Windows installer, and robust Symphonia/FFmpeg audio player fallback.
+2f6e664 Update README and codebase for Inworld Voice Isolation feature; replace UVR5 references with UVR MDX-Net, enhance configuration for new cleaning options, and improve UI settings. Bump version to 0.1.1.
