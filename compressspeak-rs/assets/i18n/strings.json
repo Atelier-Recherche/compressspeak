@@ -110,7 +110,9 @@
   "settings.inworld_reset": { "fr": "Réinitialiser (75 % / 6 dB)", "en": "Reset (75% / 6 dB)", "de": "Zurücksetzen (75 % / 6 dB)", "es": "Restablecer (75 % / 6 dB)" },
   "settings.whisper": { "fr": "Transcription…", "en": "Transcription…", "de": "Transkription…", "es": "Transcripción…" },
   "settings.stt_engine": { "fr": "Moteur", "en": "Engine", "de": "Engine", "es": "Motor" },
+  "settings.stt_tinyasr": { "fr": "TinyASR", "en": "TinyASR", "de": "TinyASR", "es": "TinyASR" },
   "settings.stt_whisper": { "fr": "Whisper / Vibe", "en": "Whisper / Vibe", "de": "Whisper / Vibe", "es": "Whisper / Vibe" },
+  "settings.tinyasr_variant": { "fr": "Variante", "en": "Variant", "de": "Variante", "es": "Variante" },
   "settings.stt_cohere": { "fr": "Cohere Transcribe", "en": "Cohere Transcribe", "de": "Cohere Transcribe", "es": "Cohere Transcribe" },
   "settings.cohere_model": { "fr": "Modèle Cohere", "en": "Cohere model", "de": "Cohere-Modell", "es": "Modelo Cohere" },
   "settings.cohere_mode": { "fr": "Style", "en": "Style", "de": "Stil", "es": "Estilo" },
@@ -146,6 +148,7 @@
     "es": "Apps externas (modelos / motor)"
   },
   "deps.whisper_model": { "fr": "Modèle Whisper", "en": "Whisper model", "de": "Whisper-Modell", "es": "Modelo Whisper" },
+  "deps.installing_tinyasr": { "fr": "Téléchargement modèles TinyASR", "en": "Downloading TinyASR models", "de": "TinyASR-Modelle laden", "es": "Descargando modelos TinyASR" },
   "deps.cohere_runtime": { "fr": "Cohere runtime (Python)", "en": "Cohere runtime (Python)", "de": "Cohere-Runtime (Python)", "es": "Runtime Cohere (Python)" },
   "deps.cohere_model": { "fr": "Modèle Cohere", "en": "Cohere model", "de": "Cohere-Modell", "es": "Modelo Cohere" },
   "deps.installing_ffmpeg": { "fr": "Téléchargement FFmpeg…", "en": "Downloading FFmpeg…", "de": "FFmpeg wird geladen…", "es": "Descargando FFmpeg…" },

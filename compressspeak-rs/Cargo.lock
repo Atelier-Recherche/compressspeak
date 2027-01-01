@@ -763,7 +763,7 @@ dependencies = [
 
 [[package]]
 name = "compressspeak"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -773,6 +773,7 @@ dependencies = [
  "cs-dpdf",
  "cs-ffmpeg",
  "cs-inworld",
+ "cs-tinyasr",
  "cs-uvr5",
  "cs-warmth",
  "cs-whisper",
@@ -979,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "cs-clear"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cs-ffmpeg",
  "cs-ort",
@@ -999,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "cs-cohere"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "directories 6.0.0",
  "serde",
@@ -1011,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "cs-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "confy",
@@ -1021,6 +1022,7 @@ dependencies = [
  "cs-dpdf",
  "cs-ffmpeg",
  "cs-inworld",
+ "cs-tinyasr",
  "cs-uvr5",
  "cs-warmth",
  "cs-whisper",
@@ -1034,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "cs-dpdf"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cs-ffmpeg",
  "cs-ort",
@@ -1052,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "cs-ffmpeg"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "directories 6.0.0",
  "regex",
@@ -1066,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "cs-inworld"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cs-ffmpeg",
  "cs-ort",
@@ -1084,14 +1086,32 @@ dependencies = [
 
 [[package]]
 name = "cs-ort"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ort",
 ]
 
 [[package]]
+name = "cs-tinyasr"
+version = "0.1.2"
+dependencies = [
+ "cs-ffmpeg",
+ "directories 6.0.0",
+ "flate2",
+ "hound",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tinyasr",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
 name = "cs-uvr5"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cs-ffmpeg",
  "cs-ort",
@@ -1109,7 +1129,7 @@ dependencies = [
 
 [[package]]
 name = "cs-warmth"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hound",
  "serde",
@@ -1120,10 +1140,11 @@ dependencies = [
 
 [[package]]
 name = "cs-whisper"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cs-cohere",
  "cs-ffmpeg",
+ "cs-tinyasr",
  "directories 6.0.0",
  "regex",
  "serde",
@@ -4227,6 +4248,11 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/dkaraush/tinyasr?rev=82df8aaa266baacd80f54f80459028dd24e55b31#82df8aaa266baacd80f54f80459028dd24e55b31"
 
 [[package]]
 name = "tinystr"

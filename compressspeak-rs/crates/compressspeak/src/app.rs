@@ -265,6 +265,7 @@ impl CompressSpeakApp {
         }
         self.busy = true;
         let engine = match self.config.whisper.engine {
+            SttEngine::TinyAsr => "TinyASR",
             SttEngine::Whisper => "Whisper",
             SttEngine::Cohere => "Cohere",
         };

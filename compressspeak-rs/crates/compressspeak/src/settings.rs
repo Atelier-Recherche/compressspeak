@@ -27,6 +27,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 enum DepsJob {
     Ffmpeg,
+    TinyAsrModels { lang: String, variants: std::collections::HashMap<String, String> },
     WhisperCli,
     WhisperModel(String),
     CohereRuntime,
@@ -116,6 +117,9 @@ impl SettingsUi {
         self.deps_busy = true;
         self.deps_status = match &job {
             DepsJob::Ffmpeg => tr("deps.installing_ffmpeg").to_string(),
+            DepsJob::TinyAsrModels { lang, .. } => {
+                format!("{} ({lang})…", tr("deps.installing_tinyasr"))
+            }
             DepsJob::WhisperCli => tr("deps.installing_whisper_cli").to_string(),
             DepsJob::WhisperModel(m) => format!("{} ({m})…", tr("deps.installing_model")),
             DepsJob::CohereRuntime => tr("deps.installing_cohere_runtime").to_string(),
@@ -135,6 +139,9 @@ impl SettingsUi {
             let result = match job {
                 DepsJob::Ffmpeg => cs_ffmpeg::install_ffmpeg(&data_dir())
                     .map(|p| format!("FFmpeg → {}", p.display()))
+                    .map_err(|e| e.to_string()),
+                DepsJob::TinyAsrModels { lang, variants } => cs_tinyasr::ensure_models_for(&lang, &variants)
+                    .map(|_| format!("TinyASR → {}", cs_tinyasr::detection_status(&lang, &variants)))
                     .map_err(|e| e.to_string()),
                 DepsJob::WhisperCli => cs_whisper::install_whisper_cli()
                     .map(|p| format!("whisper-cli → {}", p.display()))
@@ -250,6 +257,10 @@ impl SettingsUi {
         let busy = self.deps_busy;
         let status = self.deps_status.clone();
         let whisper_model = config.whisper.model.clone();
+        let tinyasr_lang = config.whisper.language.clone();
+        let tinyasr_variants = config.whisper.tinyasr_variants.clone();
+        let tinyasr_ok = cs_tinyasr::models_ready_for(&tinyasr_lang, &tinyasr_variants);
+        let tinyasr_detail = cs_tinyasr::detection_status(&tinyasr_lang, &tinyasr_variants);
         let cohere_kind = config.whisper.cohere_kind();
         let cohere_rt_ok = cohere_runtime_ready();
         let cohere_model_ok = cohere_model_ready(cohere_kind);
@@ -268,6 +279,7 @@ impl SettingsUi {
         };
 
         let mut do_ffmpeg = false;
+        let mut do_tinyasr = false;
         let mut do_whisper_cli = false;
         let mut do_whisper_model = false;
         let mut do_cohere_runtime = false;
@@ -347,6 +359,17 @@ impl SettingsUi {
                     true,
                 ) {
                     do_ffmpeg = true;
+                }
+
+                if row(
+                    ui,
+                    "TinyASR",
+                    tinyasr_ok,
+                    &tinyasr_detail,
+                    tr("deps.download").to_string(),
+                    true,
+                ) {
+                    do_tinyasr = true;
                 }
 
                 if row(
@@ -507,6 +530,12 @@ impl SettingsUi {
             });
 
         self.show_deps = open;
+        if do_tinyasr {
+            self.start_deps_job(DepsJob::TinyAsrModels {
+                lang: tinyasr_lang,
+                variants: tinyasr_variants,
+            });
+        }
         if do_ffmpeg {
             let dest_exe = data
                 .join("ffmpeg")
@@ -1009,12 +1038,18 @@ impl SettingsUi {
             .default_width(420.0)
             .show(ctx, |ui| {
                 let engine_label = match config.whisper.engine {
+                    SttEngine::TinyAsr => tr("settings.stt_tinyasr"),
                     SttEngine::Whisper => tr("settings.stt_whisper"),
                     SttEngine::Cohere => tr("settings.stt_cohere"),
                 };
                 egui::ComboBox::from_label(tr("settings.stt_engine"))
                     .selected_text(engine_label)
                     .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut config.whisper.engine,
+                            SttEngine::TinyAsr,
+                            tr("settings.stt_tinyasr"),
+                        );
                         ui.selectable_value(
                             &mut config.whisper.engine,
                             SttEngine::Whisper,
@@ -1029,6 +1064,16 @@ impl SettingsUi {
 
                 ui.add_space(4.0);
                 match config.whisper.engine {
+                    SttEngine::TinyAsr => {
+                        ui.label(
+                            RichText::new(cs_tinyasr::detection_status(
+                                &config.whisper.language,
+                                &config.whisper.tinyasr_variants,
+                            ))
+                            .weak()
+                            .small(),
+                        );
+                    }
                     SttEngine::Whisper => {
                         ui.horizontal(|ui| {
                             ui.label("CLI");
@@ -1107,35 +1152,128 @@ impl SettingsUi {
                     }
                 }
 
-                egui::ComboBox::from_label("language")
-                    .selected_text(&config.whisper.language)
-                    .show_ui(ui, |ui| {
-                        for (id, label) in [
-                            ("auto", "auto"),
-                            ("fr", "fr"),
-                            ("en", "en"),
-                            ("de", "de"),
-                            ("es", "es"),
-                            ("it", "it"),
-                            ("pt", "pt"),
-                            ("nl", "nl"),
-                            ("pl", "pl"),
-                            ("el", "el"),
-                            ("ar", "ar"),
-                            ("zh", "zh"),
-                            ("ja", "ja"),
-                            ("ko", "ko"),
-                            ("vi", "vi"),
-                            ("french", "french"),
-                            ("english", "english"),
-                        ] {
+                if config.whisper.engine == SttEngine::TinyAsr {
+                    let ui_lang = config.language.code();
+                    let app_lang = config.language.code();
+                    let rows = cs_tinyasr::list_languages(app_lang, ui_lang);
+                    let selected_label = if config.whisper.language == "auto"
+                        || config.whisper.language.is_empty()
+                    {
+                        "auto".to_string()
+                    } else {
+                        cs_tinyasr::language_label(&config.whisper.language, ui_lang)
+                    };
+                    egui::ComboBox::from_label("language")
+                        .selected_text(selected_label)
+                        .show_ui(ui, |ui| {
                             ui.selectable_value(
                                 &mut config.whisper.language,
-                                id.to_string(),
-                                label,
+                                "auto".into(),
+                                "auto",
                             );
+                            for (base, label, variants) in &rows {
+                                let code = config
+                                    .whisper
+                                    .tinyasr_variants
+                                    .get(base)
+                                    .cloned()
+                                    .or_else(|| variants.first().map(|(c, _)| c.clone()))
+                                    .unwrap_or_else(|| base.clone());
+                                let row_label = if variants.len() > 1 {
+                                    let v = variants
+                                        .iter()
+                                        .find(|(c, _)| c == &code)
+                                        .map(|(_, l)| l.as_str())
+                                        .unwrap_or("");
+                                    if v.is_empty() {
+                                        label.clone()
+                                    } else {
+                                        format!(
+                                            "{} ({v})",
+                                            cs_tinyasr::lang_display_name(base, ui_lang)
+                                        )
+                                    }
+                                } else {
+                                    label.clone()
+                                };
+                                ui.selectable_value(
+                                    &mut config.whisper.language,
+                                    code,
+                                    row_label,
+                                );
+                            }
+                        });
+                    let base = cs_tinyasr::base_language(&config.whisper.language);
+                    if config.whisper.language != "auto" {
+                        if let Some((_, _, variants)) = rows.iter().find(|(b, _, _)| b == &base) {
+                            if variants.len() > 1 {
+                                let current = config
+                                    .whisper
+                                    .tinyasr_variants
+                                    .get(&base)
+                                    .cloned()
+                                    .unwrap_or_else(|| config.whisper.language.clone());
+                                let current_label = variants
+                                    .iter()
+                                    .find(|(c, _)| c == &current)
+                                    .map(|(_, l)| l.clone())
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or_else(|| current.clone());
+                                egui::ComboBox::from_label(tr("settings.tinyasr_variant"))
+                                    .selected_text(current_label)
+                                    .show_ui(ui, |ui| {
+                                        for (code, vlabel) in variants {
+                                            let lab = if vlabel.is_empty() {
+                                                code.as_str()
+                                            } else {
+                                                vlabel.as_str()
+                                            };
+                                            if ui
+                                                .selectable_label(current == *code, lab)
+                                                .clicked()
+                                            {
+                                                config
+                                                    .whisper
+                                                    .tinyasr_variants
+                                                    .insert(base.clone(), code.clone());
+                                                config.whisper.language = code.clone();
+                                            }
+                                        }
+                                    });
+                            }
                         }
-                    });
+                    }
+                } else {
+                    egui::ComboBox::from_label("language")
+                        .selected_text(&config.whisper.language)
+                        .show_ui(ui, |ui| {
+                            for (id, label) in [
+                                ("auto", "auto"),
+                                ("fr", "fr"),
+                                ("en", "en"),
+                                ("de", "de"),
+                                ("es", "es"),
+                                ("it", "it"),
+                                ("pt", "pt"),
+                                ("nl", "nl"),
+                                ("pl", "pl"),
+                                ("el", "el"),
+                                ("ar", "ar"),
+                                ("zh", "zh"),
+                                ("ja", "ja"),
+                                ("ko", "ko"),
+                                ("vi", "vi"),
+                                ("french", "french"),
+                                ("english", "english"),
+                            ] {
+                                ui.selectable_value(
+                                    &mut config.whisper.language,
+                                    id.to_string(),
+                                    label,
+                                );
+                            }
+                        });
+                }
                 egui::ComboBox::from_label("format")
                     .selected_text(config.whisper.format.as_str())
                     .show_ui(ui, |ui| {
@@ -1163,6 +1301,16 @@ impl SettingsUi {
                 if config.whisper.engine == SttEngine::Whisper {
                     let status = detection_status(&config.whisper.cli_path);
                     ui.label(RichText::new(status).weak().small());
+                }
+                if config.whisper.engine == SttEngine::TinyAsr {
+                    ui.label(
+                        RichText::new(cs_tinyasr::detection_status(
+                            &config.whisper.language,
+                            &config.whisper.tinyasr_variants,
+                        ))
+                        .weak()
+                        .small(),
+                    );
                 }
             });
         self.show_whisper = open;

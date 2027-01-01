@@ -30,5 +30,6 @@ cs-dpdf = { workspace = true }
 cs-clear = { workspace = true }
 cs-inworld = { workspace = true }
 cs-whisper = { workspace = true }
+cs-tinyasr = { workspace = true }
 cs-cohere = { workspace = true }
 cs-uvr5 = { workspace = true }

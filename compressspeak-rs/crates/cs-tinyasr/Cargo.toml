@@ -1,0 +1,20 @@
+[package]
+name = "cs-tinyasr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TinyASR embarqué — catalogue, modèles, transcription fichiers"
+
+[dependencies]
+thiserror = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+directories = { workspace = true }
+ureq = { workspace = true }
+hound = { workspace = true }
+flate2 = { workspace = true }
+tempfile = { workspace = true }
+parking_lot = { workspace = true }
+cs-ffmpeg = { workspace = true }
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "82df8aaa266baacd80f54f80459028dd24e55b31" }

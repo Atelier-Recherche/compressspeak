@@ -132,6 +132,7 @@ impl DiscoveredModel {
 #[serde(rename_all = "lowercase")]
 pub enum SttEngine {
     #[default]
+    TinyAsr,
     Whisper,
     Cohere,
 }
@@ -139,6 +140,7 @@ pub enum SttEngine {
 impl SttEngine {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::TinyAsr => "tinyasr",
             Self::Whisper => "whisper",
             Self::Cohere => "cohere",
         }
@@ -152,7 +154,7 @@ pub struct WhisperParams {
     pub format: TranscriptFormat,
     /// Optional path to whisper-cli / main.exe / vibe-server.exe
     pub cli_path: String,
-    /// Whisper (default) or Cohere Transformers backend.
+    /// TinyASR (défaut), Whisper / Vibe, ou Cohere Transformers.
     #[serde(default)]
     pub engine: SttEngine,
     /// Cohere model id stem (`cohere-transcribe-2.0` / `…-nano`).
@@ -161,6 +163,15 @@ pub struct WhisperParams {
     /// Cohere verbatim / clean transcript style.
     #[serde(default)]
     pub transcript_mode: cs_cohere::TranscriptMode,
+    /// Variante TinyASR par langue de base (`uz` → `uz-Cyrl`).
+    #[serde(default)]
+    pub tinyasr_variants: std::collections::HashMap<String, String>,
+    /// Dernière langue TinyASR sûre (fallback auto).
+    #[serde(default)]
+    pub tinyasr_last_lang: String,
+    /// Langue de l’interface (candidat tinylid) — non persistée.
+    #[serde(skip)]
+    pub ui_language: String,
 }
 
 fn default_cohere_model() -> String {
@@ -174,9 +185,12 @@ impl Default for WhisperParams {
             language: "fr".into(),
             format: TranscriptFormat::Txt,
             cli_path: String::new(),
-            engine: SttEngine::Whisper,
+            engine: SttEngine::TinyAsr,
             cohere_model: default_cohere_model(),
             transcript_mode: cs_cohere::TranscriptMode::Verbatim,
+            tinyasr_variants: std::collections::HashMap::new(),
+            tinyasr_last_lang: String::new(),
+            ui_language: "fr".into(),
         }
     }
 }
@@ -189,6 +203,7 @@ impl WhisperParams {
     /// Engine ready for the currently selected STT backend.
     pub fn stt_available(&self) -> bool {
         match self.engine {
+            SttEngine::TinyAsr => cs_tinyasr::is_available(),
             SttEngine::Whisper => is_available(&self.cli_path),
             SttEngine::Cohere => cs_cohere::is_available(self.cohere_kind()),
         }
@@ -196,6 +211,9 @@ impl WhisperParams {
 
     pub fn stt_status(&self) -> String {
         match self.engine {
+            SttEngine::TinyAsr => {
+                cs_tinyasr::detection_status(&self.language, &self.tinyasr_variants)
+            }
             SttEngine::Whisper => detection_status(&self.cli_path),
             SttEngine::Cohere => cs_cohere::detection_status(self.cohere_kind()),
         }
@@ -1255,6 +1273,22 @@ pub fn transcribe(
     params: &WhisperParams,
     data_dir: Option<&Path>,
 ) -> Result<PathBuf, WhisperError> {
+    if params.engine == SttEngine::TinyAsr {
+        let req = cs_tinyasr::TinyAsrRequest {
+            language: params.language.clone(),
+            app_language: if params.ui_language.is_empty() {
+                "fr".into()
+            } else {
+                params.ui_language.clone()
+            },
+            variants: params.tinyasr_variants.clone(),
+            last_lang: params.tinyasr_last_lang.clone(),
+            format: params.format.as_str().to_string(),
+        };
+        return cs_tinyasr::transcribe(input, output_without_ext, &req, data_dir)
+            .map_err(|e| WhisperError::Failed(e.to_string()));
+    }
+
     if params.engine == SttEngine::Cohere {
         let kind = params.cohere_kind();
         return cs_cohere::transcribe(

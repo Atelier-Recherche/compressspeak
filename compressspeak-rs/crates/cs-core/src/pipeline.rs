@@ -63,12 +63,13 @@ pub fn spawn_transcribe_only(items: Vec<(usize, QueueItem)>, config: AppConfig) 
 
 fn run_pipeline(
     items: Vec<(usize, QueueItem)>,
-    config: AppConfig,
+    mut config: AppConfig,
     process_all_transcribe: bool,
     transcribe_only: bool,
     cancel: Arc<AtomicBool>,
     tx: Sender<PipelineEvent>,
 ) {
+    config.whisper.ui_language = config.language.code().to_string();
     let data = data_dir();
     let log = |tx: &Sender<PipelineEvent>, s: String| {
         let _ = tx.send(PipelineEvent::Log(s));
@@ -131,6 +132,8 @@ fn run_pipeline(
             }
         }
     }
+
+    cs_tinyasr::unload();
 
     let _ = tx.send(PipelineEvent::Finished {
         cancelled: cancel.load(Ordering::SeqCst),

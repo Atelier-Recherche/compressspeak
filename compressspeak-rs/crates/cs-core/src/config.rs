@@ -84,7 +84,7 @@ impl Default for AppConfig {
             clear: ClearParams::default(),
             whisper: WhisperParams {
                 model: "small".into(),
-                language: "french".into(),
+                language: "fr".into(),
                 format: TranscriptFormat::Txt,
                 cli_path: String::new(),
                 ..WhisperParams::default()
@@ -106,6 +106,9 @@ impl AppConfig {
         cfg.inworld.normalize();
         cfg.clear.normalize();
         cfg.uvr5.normalize();
+        if cfg.whisper.tinyasr_last_lang.is_empty() {
+            cfg.whisper.tinyasr_last_lang = cs_tinyasr::last_detected_language();
+        }
         cfg
     }
 

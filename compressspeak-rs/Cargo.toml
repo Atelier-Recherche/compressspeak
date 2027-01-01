@@ -9,6 +9,7 @@ members = [
     "crates/cs-clear",
     "crates/cs-inworld",
     "crates/cs-whisper",
+    "crates/cs-tinyasr",
     "crates/cs-cohere",
     "crates/cs-uvr5",
     "crates/compressspeak",
@@ -33,6 +34,7 @@ regex = "1"
 which = "7"
 tempfile = "3"
 hound = "3.5"
+flate2 = "1"
 symphonia = { version = "0.5", features = ["all"] }
 rodio = { version = "0.20", default-features = false, features = ["symphonia-all"] }
 rfd = "0.15"
@@ -51,5 +53,6 @@ cs-dpdf = { path = "crates/cs-dpdf" }
 cs-clear = { path = "crates/cs-clear" }
 cs-inworld = { path = "crates/cs-inworld" }
 cs-whisper = { path = "crates/cs-whisper" }
+cs-tinyasr = { path = "crates/cs-tinyasr" }
 cs-cohere = { path = "crates/cs-cohere" }
 cs-uvr5 = { path = "crates/cs-uvr5" }
